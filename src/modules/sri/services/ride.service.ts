@@ -117,8 +117,38 @@ export class RideService {
       });
     }
 
+    const isTrue = (value: unknown) => value === true || value === 'true';
+
+    // Summary rows between the fixed SUBTOTAL SIN IMPUESTOS and VALOR TOTAL.
+    const resumen = [
+      {
+        label: 'TOTAL DESCUENTO',
+        value: this.formatMoneda(totalDescuento, moneda),
+      },
+      ...totales.map((t) => ({
+        label: `${this.getImpuestoDescripcionConTarifa(t.codigo, t.codigo_porcentaje)} (base ${this.formatMoneda(parseFloat(t.base_imponible) || 0, moneda)})`,
+        value: this.formatMoneda(parseFloat(t.valor) || 0, moneda),
+      })),
+      { label: 'PROPINA', value: this.formatMoneda(propina, moneda) },
+    ];
+
+    // Only the issuer legends that apply, one line each. Objects, since a
+    // Carbone loop over plain strings also prints its loop markers.
+    const emisorLeyendas = [
+      comprobante.contribuyente_especial
+        ? `Contribuyente especial Nro. ${comprobante.contribuyente_especial}`
+        : '',
+      isTrue(comprobante.agente_retencion) ? 'Agente de retención' : '',
+      isTrue(comprobante.contribuyente_rimpe)
+        ? 'Contribuyente régimen RIMPE'
+        : '',
+    ]
+      .filter(Boolean)
+      .map((texto) => ({ texto }));
+
     return {
       // Emisor
+      emisorLeyendas,
       rucEmisor: comprobante.ruc_emisor || '',
       razonSocialEmisor: comprobante.razon_social_emisor || '',
       nombreComercial: comprobante.nombre_comercial || '',
@@ -137,7 +167,8 @@ export class RideService {
       puntoEmision: comprobante.punto_emision || '',
       secuencial: comprobante.secuencial || '',
       numeroComprobante: `${comprobante.establecimiento || ''}-${comprobante.punto_emision || ''}-${comprobante.secuencial || ''}`,
-      fechaEmisionFormato: this.formatFecha(comprobante.fecha_emision),
+      // fecha_emision is a DATE (the SRI field has no time).
+      fechaEmisionFormato: this.formatFecha(comprobante.fecha_emision, false),
       claveAcceso: comprobante.clave_acceso || '',
       estado: comprobante.estado || '',
       numAutorizacion: comprobante.num_autorizacion || '',
@@ -160,6 +191,9 @@ export class RideService {
       propinaFormato: this.formatMoneda(propina, moneda),
       totalFormato: this.formatMoneda(total, moneda),
       moneda,
+      resumen,
+      // The template rowspan: resumen plus its two fixed rows.
+      resumenFilas: resumen.length + 2,
 
       // Detalles (items) con impuestos embebidos
       detalles: detalles.map((d) => ({
@@ -175,10 +209,8 @@ export class RideService {
           parseFloat(d.descuento) || 0,
           moneda,
         ),
-        subtotalFormato: this.formatMoneda(
-          parseFloat(d.precio_total_sin_impuesto) || 0,
-          moneda,
-        ),
+        // findDetallesByComprobanteId aliases precio_total_sin_impuesto.
+        subtotalFormato: this.formatMoneda(parseFloat(d.subtotal) || 0, moneda),
         impuestos: impuestosByDetalle[d.id] || [],
       })),
 
@@ -213,9 +245,12 @@ export class RideService {
   }
 
   /**
-   * Formatea una fecha al formato DD/MM/YYYY HH:mm:ss
+   * Formatea una fecha al formato DD/MM/YYYY HH:mm:ss, o DD/MM/YYYY sin hora
    */
-  private formatFecha(fecha: string | null | undefined): string {
+  private formatFecha(
+    fecha: string | null | undefined,
+    conHora = true,
+  ): string {
     if (!fecha) return '';
     try {
       const date = new Date(fecha);
@@ -223,6 +258,7 @@ export class RideService {
       const dd = String(date.getDate()).padStart(2, '0');
       const mm = String(date.getMonth() + 1).padStart(2, '0');
       const yyyy = date.getFullYear();
+      if (!conHora) return `${dd}/${mm}/${yyyy}`;
       const hh = String(date.getHours()).padStart(2, '0');
       const min = String(date.getMinutes()).padStart(2, '0');
       const ss = String(date.getSeconds()).padStart(2, '0');
