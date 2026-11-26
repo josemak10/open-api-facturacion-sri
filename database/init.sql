@@ -24,6 +24,14 @@ SET row_security = off;
 
 CREATE SCHEMA IF NOT EXISTS public;
 
+--
+-- uuid_generate_v4() lives in the "extensions" schema (Supabase layout). A
+-- plain PostgreSQL has neither, so create them before any table uses it.
+--
+
+CREATE SCHEMA IF NOT EXISTS extensions;
+CREATE EXTENSION IF NOT EXISTS "uuid-ossp" WITH SCHEMA extensions;
+
 
 --
 -- Name: SCHEMA public; Type: COMMENT; Schema: -; Owner: -
