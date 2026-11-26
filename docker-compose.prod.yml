@@ -19,9 +19,9 @@
 # Usage (from the deploy folder):
 #   docker compose --env-file .env.docker -f docker-compose.prod.yml up -d --build
 #
-# Required in .env.docker: DB_PASSWORD, REDIS_PASSWORD, JWT_SECRET and the
-# rest of .env.docker.example. Do not set NODE_ENV: the image already runs in
-# production mode, which also disables the debug endpoints.
+# Required in .env.docker (copy of .env.example): DB_PASSWORD, REDIS_PASSWORD,
+# JWT_SECRET and ALLOWED_ORIGINS. NODE_ENV is forced to production below,
+# which also disables the debug endpoints.
 
 services:
   # ─── PostgreSQL (comprobantes, emisores, usuarios) ───
@@ -115,6 +115,9 @@ services:
       - .env.docker
 
     environment:
+      # Wins over .env.docker: .env.example ships NODE_ENV=development, which
+      # would enable the debug endpoints and the development CORS rules.
+      NODE_ENV: production
       # Services of this compose network
       DB_HOST: postgres
       DB_PORT: 5432
