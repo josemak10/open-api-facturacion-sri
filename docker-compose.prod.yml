@@ -2,8 +2,8 @@
 # Docker Compose for Production Server
 # =================================================
 # Full platform: API (built from this repository), Redis, PostgreSQL and
-# Carbone. Only the API is published, and only to the host: a reverse proxy
-# with HTTPS (or a private network) gives the ChefGo backend access to it.
+# Carbone. Only the API is published, and only to the host. The ChefGo backend
+# of the same server reaches it through the ChefGo Docker network (below).
 #
 # Recommended structure on server:
 #   /opt/
@@ -59,7 +59,7 @@ services:
       # Studio is a web editor: not needed nor exposed in production.
       - CARBONE_EE_STUDIO=false
     volumes:
-      - ${HOST_TEMPLATES_PATH:-./templates}:/app/template
+      - ./templates:/app/template
     # No exponer puertos al host en producción — solo acceso interno
     healthcheck:
       test: ['CMD-SHELL', 'bash -c "echo > /dev/tcp/localhost/4000"']
@@ -115,9 +115,15 @@ services:
       - .env.docker
 
     environment:
-      # Wins over .env.docker: .env.example ships NODE_ENV=development, which
-      # would enable the debug endpoints and the development CORS rules.
+      # These win over .env.docker. .env.example ships NODE_ENV=development
+      # (debug endpoints, development CORS) and relative folders that resolve
+      # outside the /data mounts, so production values are fixed here.
       NODE_ENV: production
+      PORT: 3001
+      TEMPLATES_DIR: /data/templates
+      PDFS_DIR: /data/pdfs
+      CERTS_DIR: /data/certs
+      XMLS_DIR: /data/xmls
       # Services of this compose network
       DB_HOST: postgres
       DB_PORT: 5432
@@ -126,16 +132,24 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?REDIS_PASSWORD is required}
       CARBONE_API: http://carbone:4000
 
-    # Published to the host only; the reverse proxy forwards to it.
+    # Published to the host only (administration with curl on the server).
     ports:
-      - '${API_BIND:-127.0.0.1}:${PORT:-3001}:3001'
+      - '127.0.0.1:3001:3001'
 
-    # Data volumes - persistent storage
+    # Joins the network of the ChefGo stack on the same server, so its backend
+    # reaches the API as http://open-api-facturacion-sri:3001 with no port open
+    # to the internet. That stack must be running first.
+    networks:
+      - default
+      - chefgo
+
+    # Data volumes - persistent storage. Fixed paths: the HOST_*_PATH values
+    # of .env.example point elsewhere. ../data is /opt/data on the server.
     volumes:
-      - ${HOST_TEMPLATES_PATH:-./templates}:/data/templates
-      - ${HOST_PDFS_PATH:-../data/pdfs}:/data/pdfs
-      - ${HOST_CERTS_PATH:-../data/certs}:/data/certs
-      - ${HOST_XMLS_PATH:-../data/xmls}:/data/xmls
+      - ./templates:/data/templates
+      - ../data/pdfs:/data/pdfs
+      - ../data/certs:/data/certs
+      - ../data/xmls:/data/xmls
 
     depends_on:
       postgres:
@@ -145,16 +159,13 @@ services:
       carbone:
         condition: service_healthy
 
-    # Health check
+    # Health check. In production the API refuses requests without Origin, so
+    # it sends the first of ALLOWED_ORIGINS, like the ChefGo backend does.
     healthcheck:
       test:
         [
-          'CMD',
-          'wget',
-          '--no-verbose',
-          '--tries=1',
-          '--spider',
-          'http://localhost:3001/status',
+          'CMD-SHELL',
+          'wget --no-verbose --tries=1 --spider --header "Origin: $${ALLOWED_ORIGINS%%,*}" http://localhost:3001/status',
         ]
       interval: 30s
       timeout: 10s
@@ -167,6 +178,12 @@ services:
       options:
         max-size: '10m'
         max-file: '5'
+
+networks:
+  chefgo:
+    external: true
+    # Network of the ChefGo compose project (El Valle: project "elvalle").
+    name: ${CHEFGO_NETWORK:-elvalle_default}
 
 volumes:
   pg_data:
