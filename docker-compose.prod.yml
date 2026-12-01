@@ -2,8 +2,14 @@
 # Docker Compose for Production Server
 # =================================================
 # Full platform: API (built from this repository), Redis, PostgreSQL and
-# Carbone. Only the API is published, and only to the host. The ChefGo backend
-# of the same server reaches it through the ChefGo Docker network (below).
+# Carbone. Only the API is published, and only to the host. The ChefGo backends
+# of the same server (El Valle and the demo) reach it through their Docker
+# networks (below).
+#
+# Every service has a memory limit: the server is shared with ChefGo and
+# MongoDB, and a runaway container must be killed and restarted on its own
+# instead of starving the rest. Measured on 2026-12-01: API ~85 MiB, Postgres
+# ~25 MiB, Redis ~11 MiB, Carbone ~313 MiB idle and while rendering the RIDE.
 #
 # Recommended structure on server:
 #   /opt/
@@ -17,7 +23,9 @@
 #       └── xmls/
 #
 # Usage (from the deploy folder):
-#   docker compose --env-file .env.docker -f docker-compose.prod.yml up -d --build
+#   docker compose --env-file .env.docker -f docker-compose.prod.yml up -d --no-build
+# The image is built off-server (docker build --platform linux/amd64) and
+# loaded with docker load: building here runs npm install on a shared server.
 #
 # Required in .env.docker (copy of .env.example): DB_PASSWORD, REDIS_PASSWORD,
 # JWT_SECRET and ALLOWED_ORIGINS. NODE_ENV is forced to production below,
@@ -29,6 +37,8 @@ services:
     image: postgres:17-alpine
     container_name: open-api-postgres
     restart: unless-stopped
+    # Above the default shared_buffers (128MB), which counts once touched.
+    mem_limit: 256m
     environment:
       POSTGRES_DB: ${DB_NAME:-db_sri}
       POSTGRES_USER: ${DB_USER:-postgres}
@@ -55,6 +65,7 @@ services:
     image: carbone/carbone-ee@sha256:6518ff360d1056e82a3475bf5522f11995cdbcbaef365f6342421492ec9ad488
     container_name: open-api-carbone
     restart: unless-stopped
+    mem_limit: 512m
     environment:
       # Studio is a web editor: not needed nor exposed in production.
       - CARBONE_EE_STUDIO=false
@@ -78,6 +89,8 @@ services:
     image: redis:7-alpine
     container_name: open-api-redis
     restart: unless-stopped
+    # maxmemory 128mb plus the process itself.
+    mem_limit: 192m
     # BullMQ needs noeviction: an evicting policy can drop queued jobs.
     command: >
       redis-server
@@ -109,6 +122,7 @@ services:
     image: open-api-facturacion-sri:chefgo
     container_name: open-api-facturacion-sri
     restart: unless-stopped
+    mem_limit: 256m
 
     # Load environment variables from file
     env_file:
@@ -136,12 +150,13 @@ services:
     ports:
       - '127.0.0.1:3001:3001'
 
-    # Joins the network of the ChefGo stack on the same server, so its backend
-    # reaches the API as http://open-api-facturacion-sri:3001 with no port open
-    # to the internet. That stack must be running first.
+    # Joins the networks of both ChefGo stacks on the same server, so each
+    # backend reaches the API as http://open-api-facturacion-sri:3001 with no
+    # port open to the internet. Both stacks must be running first.
     networks:
       - default
       - chefgo
+      - chefgo_demo
 
     # Data volumes - persistent storage. Fixed paths: the HOST_*_PATH values
     # of .env.example point elsewhere. ../data is /opt/data on the server.
@@ -184,6 +199,10 @@ networks:
     external: true
     # Network of the ChefGo compose project (El Valle: project "elvalle").
     name: ${CHEFGO_NETWORK:-elvalle_default}
+  chefgo_demo:
+    external: true
+    # Network of the ChefGo demo (compose project "chefgo" in /opt/chefGo).
+    name: ${CHEFGO_DEMO_NETWORK:-chefgo_default}
 
 volumes:
   pg_data:
